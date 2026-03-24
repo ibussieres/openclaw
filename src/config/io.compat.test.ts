@@ -4,7 +4,11 @@ import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { VERSION } from "../version.js";
 import { createConfigIO } from "./io.js";
-import { parseOpenClawVersion } from "./version.js";
+import {
+  compareOpenClawVersions,
+  isSameOpenClawStableFamily,
+  parseOpenClawVersion,
+} from "./version.js";
 
 async function withTempHome(run: (home: string) => Promise<void>): Promise<void> {
   const home = await fs.mkdtemp(path.join(os.tmpdir(), "openclaw-config-"));
@@ -196,12 +200,15 @@ describe("config io paths", () => {
     });
   });
 
-  it("does not warn for same-base prerelease configs", async () => {
+  it("matches future-config warning policy for same-base prerelease configs", async () => {
     const parsedVersion = parseOpenClawVersion(VERSION);
     if (!parsedVersion) {
       throw new Error(`Unable to parse VERSION: ${VERSION}`);
     }
     const touchedVersion = `${parsedVersion.major}.${parsedVersion.minor}.${parsedVersion.patch}-beta.1`;
+    const shouldWarn =
+      !isSameOpenClawStableFamily(VERSION, touchedVersion) &&
+      (compareOpenClawVersions(VERSION, touchedVersion) ?? 0) < 0;
 
     await withTempHome(async (home) => {
       const configDir = path.join(home, ".openclaw");
@@ -225,9 +232,15 @@ describe("config io paths", () => {
 
       io.loadConfig();
 
-      expect(logger.warn).not.toHaveBeenCalledWith(
-        expect.stringContaining("Config was last written by a newer OpenClaw"),
-      );
+      if (shouldWarn) {
+        expect(logger.warn).toHaveBeenCalledWith(
+          `Config was last written by a newer OpenClaw (${touchedVersion}); current version is ${VERSION}.`,
+        );
+      } else {
+        expect(logger.warn).not.toHaveBeenCalledWith(
+          expect.stringContaining("Config was last written by a newer OpenClaw"),
+        );
+      }
       expect(io.configPath).toBe(configPath);
     });
   });
